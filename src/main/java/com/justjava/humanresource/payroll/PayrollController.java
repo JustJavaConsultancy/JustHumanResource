@@ -38,7 +38,11 @@ import com.justjava.humanresource.workflow.service.FlowableTaskService;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.server.ResponseStatusException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
@@ -47,6 +51,8 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -55,6 +61,9 @@ import java.util.Set;
 
 @Controller
 public class PayrollController {
+    private static final Logger log = LoggerFactory.getLogger(PayrollController.class);
+    private static final DateTimeFormatter PERIOD_LABEL_FORMAT = DateTimeFormatter.ofPattern("MMMM yyyy");
+
     @Autowired
     PayGroupService payGroupService;
 
@@ -356,21 +365,8 @@ public class PayrollController {
         boolean isRestrictedHr = authenticationManager.isRestrictedHr();
 
         // Fetch and sort current payroll runs by Employee ID,
-        // excluding restricted employees if caller is restrictedHr
-        List<PayrollRun> payrollRuns = paySlipService.getCurrentPeriodPayrollRuns(1L).stream()
-                .filter(r -> {
-                    Employee emp = r.getEmployee();
-                    if (isRestrictedHr && emp.isRestrictedVisibility()) return false;
-                    if (jobHrEmployeeAccessService.isJobHrScopedUser()) {
-                        Long actorGradeId = jobHrEmployeeAccessService.getLoggedInJobGradeId();
-                        Long empGradeId = emp.getJobStep() != null && emp.getJobStep().getJobGrade() != null
-                                ? emp.getJobStep().getJobGrade().getId() : null;
-                        return java.util.Objects.equals(actorGradeId, empGradeId);
-                    }
-                    return true;
-                })
-                .sorted((a, b) -> a.getEmployee().getId().compareTo(b.getEmployee().getId()))
-                .toList();
+        // excluding employees the caller isn't allowed to see
+        List<PayrollRun> payrollRuns = getVisibleCurrentPayrollRuns(isRestrictedHr);
 
         // Build a set of visible employee IDs for fast DTO filtering
         boolean needsFiltering = isRestrictedHr || jobHrEmployeeAccessService.isJobHrScopedUser();
@@ -380,30 +376,8 @@ public class PayrollController {
                 .collect(Collectors.toSet())
                 : null;
 
-        // Fetch and sort previous payslips, excluding restricted employees
-        Map<String, List<PaySlipDTO>> previousPeriods = paySlipService.getAllClosedPeriodPaySlips(1L).stream()
-                .filter(ps -> visibleEmployeeIds == null || visibleEmployeeIds.contains(ps.getEmployeeId()))
-                .sorted((a, b) -> {
-                    // Sort within each group by employee
-                    int cmp = b.getPayDate().compareTo(a.getPayDate()); // newest periods first
-                    return cmp != 0 ? cmp : a.getEmployeeId().compareTo(b.getEmployeeId());
-                })
-                .collect(Collectors.groupingBy(
-                        ps -> YearMonth.from(ps.getPayDate()).toString(), // key: "2025-01"
-                        LinkedHashMap::new,
-                        Collectors.toList()
-                ));
-
-// Sort so newest period comes first (LinkedHashMap preserves insertion order)
-        Map<String, List<PaySlipDTO>> sortedPreviousPeriods = previousPeriods.entrySet().stream()
-                .sorted(Map.Entry.<String, List<PaySlipDTO>>comparingByKey().reversed())
-                .collect(Collectors.toMap(
-                        Map.Entry::getKey,
-                        Map.Entry::getValue,
-                        (a, b) -> a,
-                        LinkedHashMap::new
-                ));
-
+        // Past payroll records are no longer loaded here — they live on /payroll/past-payroll
+        // and are fetched one month at a time. This keeps this page fast with many employees.
 
         // Auto-generate payslips for any POSTED run that doesn't have one yet
         for (PayrollRun run : payrollRuns) {
@@ -459,7 +433,6 @@ public class PayrollController {
 
         model.addAttribute("payrollRuns", payrollRuns);
         model.addAttribute("currentPaySlips", currentPaySlips);
-        model.addAttribute("previousPeriods", sortedPreviousPeriods);
         model.addAttribute("title", "Payroll Management");
         model.addAttribute("subTitle", "Manage employee payroll, salary details, and payment history");
 
@@ -489,6 +462,154 @@ public class PayrollController {
         return response.failed() > 0 && response.requested() == 0
                 ? ResponseEntity.badRequest().body(response)
                 : ResponseEntity.ok(response);
+    }
+
+    /* ==================================================================
+       PAST PAYROLL RECORDS — separate page, months loaded on demand
+       ================================================================== */
+
+    /**
+     * Past payroll page. Renders only one summary card per closed month
+     * (no employee rows, no payslip modals), so it stays light no matter
+     * how many employees or months exist.
+     */
+    @GetMapping("/payroll/past-payroll")
+    public String getPastPayroll(Model model) {
+        List<PastPeriodSummary> pastPeriods = null;
+        try {
+            Set<Long> visibleEmployeeIds = resolveVisibleEmployeeIds();
+            Map<YearMonth, List<PaySlipDTO>> byMonth = loadVisibleClosedPaySlips(visibleEmployeeIds).stream()
+                    .collect(Collectors.groupingBy(ps -> YearMonth.from(ps.getPayDate())));
+
+            pastPeriods = byMonth.entrySet().stream()
+                    .sorted(Map.Entry.<YearMonth, List<PaySlipDTO>>comparingByKey().reversed()) // newest first
+                    .map(e -> new PastPeriodSummary(e.getKey(), e.getValue()))
+                    .toList();
+        } catch (Exception e) {
+            log.error("Failed to load past payroll periods", e);
+        }
+
+        int totalPayslips = pastPeriods == null ? 0
+                : pastPeriods.stream().mapToInt(PastPeriodSummary::getPayslipCount).sum();
+        List<String> years = pastPeriods == null ? List.of()
+                : pastPeriods.stream().map(PastPeriodSummary::getYear).distinct().toList();
+
+        model.addAttribute("pastPeriods", pastPeriods);
+        model.addAttribute("totalPayslips", totalPayslips);
+        model.addAttribute("pastYears", years);
+        model.addAttribute("title", "Payroll Management");
+        model.addAttribute("subTitle", "Past payroll records, payslips and email delivery");
+        return "payroll/fragments/past-payroll";
+    }
+
+    /**
+     * Returns the HTML for ONE closed month: the employee table plus that month's
+     * payslip modals. Called by past-payroll.html when a month card is opened.
+     */
+    @GetMapping("/payroll/past-payroll/period/{period}")
+    public String getPastPayrollPeriod(@PathVariable String period, Model model) {
+        YearMonth yearMonth;
+        try {
+            yearMonth = YearMonth.parse(period); // expects "2025-01"
+        } catch (DateTimeParseException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid payroll period: " + period);
+        }
+
+        Set<Long> visibleEmployeeIds = resolveVisibleEmployeeIds();
+        List<PaySlipDTO> periodSlips = loadVisibleClosedPaySlips(visibleEmployeeIds).stream()
+                .filter(ps -> yearMonth.equals(YearMonth.from(ps.getPayDate())))
+                .sorted(Comparator.comparing(PaySlipDTO::getEmployeeId,
+                        Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
+
+        model.addAttribute("periodKey", yearMonth.toString());
+        model.addAttribute("periodLabel", yearMonth.format(PERIOD_LABEL_FORMAT));
+        model.addAttribute("periodSlips", periodSlips);
+        return "payroll/fragments/past-payroll-period :: periodContent";
+    }
+
+    /**
+     * Current-period payroll runs the logged-in user may see, sorted by employee ID.
+     * Restricted HR can't see restricted-visibility employees; Job-HR scoped users
+     * only see employees on their own job grade.
+     */
+    private List<PayrollRun> getVisibleCurrentPayrollRuns(boolean isRestrictedHr) {
+        boolean isJobHrScoped = jobHrEmployeeAccessService.isJobHrScopedUser();
+        Long actorGradeId = isJobHrScoped ? jobHrEmployeeAccessService.getLoggedInJobGradeId() : null;
+
+        return paySlipService.getCurrentPeriodPayrollRuns(1L).stream()
+                .filter(r -> {
+                    Employee emp = r.getEmployee();
+                    if (isRestrictedHr && emp.isRestrictedVisibility()) return false;
+                    if (isJobHrScoped) {
+                        Long empGradeId = emp.getJobStep() != null && emp.getJobStep().getJobGrade() != null
+                                ? emp.getJobStep().getJobGrade().getId() : null;
+                        return Objects.equals(actorGradeId, empGradeId);
+                    }
+                    return true;
+                })
+                .sorted((a, b) -> a.getEmployee().getId().compareTo(b.getEmployee().getId()))
+                .toList();
+    }
+
+    /**
+     * Employee IDs the caller may see, or {@code null} when no filtering applies.
+     * Uses the same rule the employee-payroll page always used for past records.
+     */
+    private Set<Long> resolveVisibleEmployeeIds() {
+        boolean isRestrictedHr = authenticationManager.isRestrictedHr();
+        if (!isRestrictedHr && !jobHrEmployeeAccessService.isJobHrScopedUser()) {
+            return null;
+        }
+        return getVisibleCurrentPayrollRuns(isRestrictedHr).stream()
+                .map(r -> r.getEmployee().getId())
+                .collect(Collectors.toSet());
+    }
+
+    /**
+     * All closed-period payslips the caller may see.
+     * Single place to swap in a per-month repository query later
+     * (e.g. paySlipService.getClosedPeriodPaySlips(1L, yearMonth)) for even faster loads.
+     */
+    private List<PaySlipDTO> loadVisibleClosedPaySlips(Set<Long> visibleEmployeeIds) {
+        return paySlipService.getAllClosedPeriodPaySlips(1L).stream()
+                .filter(ps -> ps.getPayDate() != null)
+                .filter(ps -> visibleEmployeeIds == null || visibleEmployeeIds.contains(ps.getEmployeeId()))
+                .toList();
+    }
+
+    /** One closed month on the past payroll page. */
+    public static class PastPeriodSummary {
+        private final String key;          // "2025-01"
+        private final String label;        // "January 2025"
+        private final String year;         // "2025"
+        private final int payslipCount;
+        private final BigDecimal totalGross;
+        private final BigDecimal totalNet;
+
+        PastPeriodSummary(YearMonth yearMonth, List<PaySlipDTO> slips) {
+            this.key = yearMonth.toString();
+            this.label = yearMonth.format(PERIOD_LABEL_FORMAT);
+            this.year = String.valueOf(yearMonth.getYear());
+            this.payslipCount = slips.size();
+            this.totalGross = slips.stream().map(ps -> toBigDecimal(ps.getGrossPay()))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            this.totalNet = slips.stream().map(ps -> toBigDecimal(ps.getNetPay()))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+        }
+
+        private static BigDecimal toBigDecimal(Number value) {
+            if (value == null) return BigDecimal.ZERO;
+            if (value instanceof BigDecimal bd) return bd;
+            return new BigDecimal(value.toString());
+        }
+
+        public String getKey() { return key; }
+        public String getLabel() { return label; }
+        public String getYear() { return year; }
+        public int getPayslipCount() { return payslipCount; }
+        public BigDecimal getTotalGross() { return totalGross; }
+        public BigDecimal getTotalNet() { return totalNet; }
     }
 
 

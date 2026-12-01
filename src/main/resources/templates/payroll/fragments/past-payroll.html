@@ -1,0 +1,885 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org" xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout" layout:decorate="~{layout}">
+<head>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <!-- PDF generation libraries (payslip download) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+        * { box-sizing: border-box; }
+
+        .period-label {
+          font-size: 0.75rem; font-weight: 600; letter-spacing: 0.03em;
+          text-transform: uppercase; color: #4b5565;
+          border-bottom: 1px solid #e2e4e8;
+          padding-bottom: 0.5rem; margin-bottom: 1.25rem;
+        }
+
+        /* ── Page summary header ── */
+        .past-summary-card {
+          background: #ffffff; border: 1px solid #e6e9ef; border-radius: 8px;
+          box-shadow: 0 2px 5px rgba(0,0,0,0.02); margin-bottom: 1.5rem; overflow: hidden;
+        }
+        .past-summary-head {
+          background: #f5f7fb; padding: 1.5rem 2rem;
+          display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem;
+          border-bottom: 1px solid #e6e9ef;
+        }
+        .header-stat {
+          background: #ffffff; border: 1px solid #dde1e7; border-radius: 6px;
+          padding: 0.6rem 1.2rem; color: #1f2a3e;
+        }
+        .header-stat .stat-val { font-size: 1.15rem; font-weight: 600; line-height: 1.2; }
+        .header-stat .stat-lbl { font-size: 0.7rem; color: #6b788b; font-weight: 500; text-transform: uppercase; letter-spacing: 0.02em; }
+        .filter-bar {
+          padding: 1rem 2rem; background: #fafbfd;
+          display: flex; align-items: center; flex-wrap: wrap; gap: 0.75rem;
+        }
+        .filter-select {
+          background: #ffffff; border: 1px solid #d6dce5; border-radius: 6px;
+          padding: 0.45rem 2rem 0.45rem 0.85rem;
+          font-size: 0.8125rem; color: #1f2a3e;
+          font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+          cursor: pointer; transition: border-color 0.15s; appearance: none;
+          background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23758299' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
+          background-repeat: no-repeat; background-position: right 10px center;
+        }
+        .filter-select:focus { outline: none; border-color: #5f7daf; }
+        .filter-hint { font-size: 0.78rem; color: #6b788b; margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+
+        /* ── Month cards ── */
+        .past-period-card {
+          background: #ffffff; border: 1px solid #e6e9ef;
+          border-radius: 8px; overflow: hidden; margin-bottom: 0.875rem;
+          transition: border-color 0.15s, box-shadow 0.15s;
+        }
+        .past-period-card.is-open { border-color: #c9d6ea; box-shadow: 0 2px 8px rgba(30,58,138,0.05); }
+        .period-header {
+          padding: 1rem 1.5rem; background: #fafbfd;
+          display: flex; align-items: center; justify-content: space-between;
+          cursor: pointer; user-select: none; gap: 1rem; flex-wrap: wrap;
+        }
+        .period-header:hover { background: #f5f7fb; }
+        .period-header:focus-visible { outline: 2px solid #5f7daf; outline-offset: -2px; }
+        .period-title-wrap { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
+        .period-icon {
+          width: 34px; height: 34px; border-radius: 8px; background: #eff3fb; flex-shrink: 0;
+          display: flex; align-items: center; justify-content: center;
+          color: #4b6fa8; font-size: 0.95rem;
+        }
+        .period-title { font-size: 0.875rem; font-weight: 600; color: #334155; }
+        .period-sub { font-size: 0.75rem; color: #94a3b8; }
+        .period-sub .sep { margin: 0 6px; color: #cbd5e1; }
+        .period-right { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+        .period-view-chip {
+          display: inline-flex; align-items: center; gap: 5px; padding: 5px 14px; border-radius: 6px;
+          font-size: 0.78rem; font-weight: 600; color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe;
+          white-space: nowrap;
+        }
+        .period-view-chip i { transition: transform 0.2s; }
+        .past-period-card.is-open .period-view-chip i { transform: rotate(180deg); }
+        .period-body { border-top: 1px solid #e6e9ef; }
+
+        .period-loading, .period-error {
+          padding: 2.25rem 1.5rem; text-align: center; font-size: 0.85rem; color: #6b788b;
+          display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap;
+        }
+        .period-error { color: #991b1b; }
+        .spinner {
+          width: 18px; height: 18px; border-radius: 50%;
+          border: 2px solid #d6dce5; border-top-color: #1e3a8a;
+          animation: spin 0.7s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .period-toolbar {
+          padding: 0.75rem 1.5rem; display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;
+          border-bottom: 1px solid #edeff2; background: #ffffff;
+        }
+        .period-search {
+          display: inline-flex; align-items: center; gap: 6px;
+          background: #ffffff; border: 1px solid #d6dce5; border-radius: 6px;
+          padding: 0 0.6rem; transition: border-color 0.15s;
+        }
+        .period-search:focus-within { border-color: #5f7daf; }
+        .period-search i { color: #8a96a6; font-size: 0.8rem; }
+        .period-search input {
+          border: none; outline: none; background: transparent;
+          padding: 0.45rem 0.2rem; font-size: 0.8125rem; color: #1f2a3e; width: 230px; max-width: 60vw;
+          font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        }
+        .period-search-count { font-size: 0.76rem; color: #6b788b; }
+
+        /* ── Email selection ── */
+        .past-check-cell { width: 42px; text-align: center; display: none; }
+        .period-select-mode .past-check-cell { display: table-cell; }
+        .period-email-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+        .payroll-select-checkbox { width: 16px; height: 16px; accent-color: #1e3a8a; cursor: pointer; }
+        .payroll-email-select-all {
+          display: inline-flex; align-items: center; gap: 6px;
+          font-size: 0.78rem; font-weight: 500; color: #2e3a4f; cursor: pointer;
+        }
+        .payroll-email-btn {
+          display: inline-flex; align-items: center; gap: 6px;
+          border: 1px solid #cdd9e9; background: #ffffff; color: #2f4b7c;
+          border-radius: 6px; padding: 0.45rem 0.8rem;
+          font-size: 0.8rem; font-weight: 600; cursor: pointer;
+          transition: background 0.15s, border-color 0.15s, opacity 0.15s; white-space: nowrap;
+        }
+        .payroll-email-btn:hover { background: #f0f4fc; border-color: #96b2d4; }
+        .payroll-email-btn.primary { background: #1e3a8a; border-color: #1e3a8a; color: #ffffff; }
+        .payroll-email-btn.primary:hover { background: #15306b; }
+        .payroll-email-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+        .payroll-email-results { display: none; padding: 0.85rem 1.5rem; border-bottom: 1px solid #e6e9ef; background: #ffffff; }
+        .payroll-email-results.show { display: block; }
+        .payroll-email-summary { font-size: 0.82rem; font-weight: 700; color: #1f2a3e; margin-bottom: 0.5rem; }
+        .payroll-email-result-list { display: grid; gap: 0.4rem; max-height: 220px; overflow: auto; }
+        .payroll-email-result-row {
+          display: grid; grid-template-columns: 90px 1fr; gap: 0.75rem;
+          padding: 0.45rem 0.6rem; border: 1px solid #e6e9ef; border-radius: 6px;
+          font-size: 0.78rem; color: #4b5565;
+        }
+        .payroll-email-result-status { font-weight: 700; }
+        .payroll-email-result-status.sent { color: #166534; }
+        .payroll-email-result-status.skipped { color: #92400e; }
+        .payroll-email-result-status.failed { color: #991b1b; }
+
+        /* ── Table ── */
+        .payroll-table-wrap { width: 100%; overflow-x: auto; }
+        .payroll-table { width: 100%; border-collapse: collapse; table-layout: auto; }
+        .payroll-table thead tr { background: #f5f7fb; border-bottom: 1px solid #e6e9ef; }
+        .payroll-table th {
+          padding: 0.75rem 1.5rem; text-align: left; font-size: 0.68rem; font-weight: 600;
+          letter-spacing: 0.03em; text-transform: uppercase; color: #5f6c80;
+        }
+        .payroll-table tbody tr { border-bottom: 1px solid #edeff2; transition: background 0.1s; }
+        .payroll-table tbody tr:hover { background: #f9fafc; }
+        .payroll-table td { padding: 1rem 1.5rem; font-size: 0.875rem; color: #1f2a3e; }
+        .payroll-table th:not(.emp-name-th):not(.past-check-cell),
+        .payroll-table td:not(.emp-name-cell):not(.past-check-cell) { width: 1%; white-space: nowrap; }
+        .payroll-table th.emp-name-th, .payroll-table td.emp-name-cell { white-space: normal; width: auto; }
+        .payroll-table td.emp-name-cell .font-semibold { word-break: break-word; overflow-wrap: anywhere; white-space: normal; }
+        .payroll-table th:last-child, .payroll-table td:last-child {
+          position: sticky; right: 0; background: #ffffff; z-index: 1; box-shadow: -2px 0 6px rgba(0,0,0,0.05);
+        }
+        .payroll-table thead th:last-child { background: #f5f7fb; }
+        .payroll-table tbody tr:hover td:last-child { background: #f9fafc; }
+        .payroll-table td.mono { font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; font-size: 0.8125rem; }
+        .emp-avatar {
+          width: 34px; height: 34px; border-radius: 50%; background: #d9dee8;
+          display: flex; align-items: center; justify-content: center;
+          font-size: 0.8rem; font-weight: 600; color: #2e3a4f; flex-shrink: 0;
+        }
+        .amount-positive { color: #1f2a3e; font-weight: 600; }
+        .amount-deduct   { color: #b64343; font-weight: 500; }
+
+        .custom-scrollbar::-webkit-scrollbar { height: 5px; width: 5px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #f0f2f5; border-radius: 3px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #b6c1cf; border-radius: 3px; }
+
+        .empty-state { padding: 3rem; text-align: center; color: #95a3b3; }
+        .empty-state i { font-size: 2.5rem; margin-bottom: 0.75rem; display: block; }
+        .empty-state p { margin: 0; font-size: 0.875rem; }
+
+        .model-fallback {
+          background: #fdf6ec; border: 1px solid #f5d89a; border-radius: 8px;
+          padding: 1.25rem 1.5rem; display: flex; align-items: center; gap: 12px;
+          color: #7c5000; font-size: 0.875rem; margin-bottom: 1.25rem;
+        }
+        .model-fallback i { font-size: 1.25rem; flex-shrink: 0; }
+
+        .back-link-btn {
+          display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px;
+          border-radius: 6px; background: #ffffff; border: 1px solid #d6dce5;
+          font-size: 0.8125rem; color: #1f2a3e; font-weight: 500; text-decoration: none;
+          transition: background 0.15s, border-color 0.15s;
+        }
+        .back-link-btn:hover { background: #f5f7fb; border-color: #b6c1cf; }
+
+        /* ── Confirm modal ── */
+        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 1000; align-items: center; justify-content: center; }
+        .modal.show { display: flex; }
+        .modal-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.4); }
+        .modal-container { position: relative; background: white; border-radius: 12px; width: 90%; max-width: 450px; box-shadow: 0 20px 30px rgba(0,0,0,0.2); z-index: 1010; }
+        .modal-header { padding: 20px 24px; border-bottom: 1px solid #e6e9ef; display: flex; align-items: center; justify-content: space-between; }
+        .modal-header h3 { font-size: 1.2rem; font-weight: 600; color: #1f2a3e; margin: 0; }
+        .modal-close { background: none; border: none; font-size: 1.5rem; line-height: 1; cursor: pointer; color: #95a3b3; }
+        .modal-body { padding: 24px; color: #2e3a4f; }
+        .modal-footer { padding: 16px 24px; border-top: 1px solid #e6e9ef; display: flex; justify-content: flex-end; gap: 12px; }
+        .modal-btn { padding: 8px 20px; border-radius: 6px; font-size: 0.9rem; font-weight: 500; border: none; cursor: pointer; }
+        .modal-btn.cancel { background: #f0f2f5; color: #4b5565; }
+        .modal-btn.confirm { background: #1e3a8a; color: white; }
+        .modal-btn.confirm:hover { background: #15306b; }
+
+        /* ── Payslip modal ── */
+        .payslip-modal-overlay {
+          position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+          background-color: rgba(0,0,0,0.5);
+          display: flex; align-items: center; justify-content: center;
+          z-index: 2000; padding: 1rem;
+          opacity: 0; visibility: hidden;
+          transition: opacity 0.2s ease, visibility 0.2s ease;
+        }
+        .payslip-modal-overlay.active { opacity: 1; visibility: visible; }
+        .payslip-modal-container {
+          max-width: 40rem; width: 100%; max-height: 90vh; overflow-y: auto;
+          background-color: white; border-radius: 1rem;
+          box-shadow: 0 20px 25px -5px rgba(0,0,0,0.1), 0 8px 10px -6px rgba(0,0,0,0.02);
+          transform: scale(0.95); transition: transform 0.2s ease;
+        }
+        .payslip-modal-overlay.active .payslip-modal-container { transform: scale(1); }
+        .ps-pay-item { display: flex; align-items: center; justify-content: space-between; padding: 0.4rem 0; border-bottom: 1px solid #f3f4f6; }
+        .ps-pay-item:last-child { border-bottom: none; }
+        .ps-tax-badge {
+          display: inline-flex; align-items: center; margin-left: 0.5rem;
+          font-size: 0.65rem; font-weight: 600; padding: 0.15rem 0.5rem;
+          border-radius: 999px; background-color: #dbeafe; color: #1e40af;
+          text-transform: uppercase; letter-spacing: 0.025em;
+        }
+        .ps-statutory-badge {
+          display: inline-flex; align-items: center; margin-left: 0.5rem;
+          font-size: 0.65rem; font-weight: 600; padding: 0.15rem 0.5rem;
+          border-radius: 999px; background-color: #fee2e2; color: #b91c1c;
+          text-transform: uppercase; letter-spacing: 0.025em;
+        }
+        .ps-oop-badge {
+          display: inline-flex; align-items: center; gap: 4px; margin-left: 0.6rem;
+          font-size: 0.72rem; font-weight: 700; padding: 0.25rem 0.65rem; border-radius: 5px;
+          background-color: #fef2f2; color: #b91c1c; border: 1.5px solid #fca5a5;
+          text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap;
+          box-shadow: 0 1px 2px rgba(185,28,28,0.08);
+        }
+        .payslip-icon-btn {
+          display: inline-flex; align-items: center; justify-content: center;
+          width: 30px; height: 30px; border-radius: 6px;
+          font-size: 0.95rem; color: #4b5565;
+          border: 1px solid #d6dce5; background: #ffffff;
+          cursor: pointer; transition: background 0.1s, color 0.1s, border-color 0.1s;
+        }
+        .payslip-icon-btn:hover { background: #f0f4fc; border-color: #96b2d4; color: #2f4b7c; }
+        .payslip-icon-btn:disabled { opacity: 0.6; cursor: wait; }
+
+        @media (max-width: 768px) {
+          .past-summary-head { padding: 1.25rem; }
+          .filter-bar { padding: 0.75rem 1rem; }
+          .filter-hint { margin-left: 0; }
+          .period-header { padding: 0.9rem 1rem; }
+          .period-toolbar { padding: 0.75rem 1rem; }
+          .payroll-table th, .payroll-table td { padding: 0.75rem 1rem; }
+        }
+    </style>
+</head>
+<body>
+<main layout:fragment="content">
+
+    <!-- Breadcrumb -->
+    <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div class="flex items-center gap-2 text-sm text-slate-500 flex-wrap">
+            <a th:href="@{/payroll}" class="hover:text-primary transition-colors flex items-center gap-1">
+                <span class="material-icons-round">arrow_back</span>
+                Back to Dashboard
+            </a>
+            <span class="mx-2">/</span>
+            <a th:href="@{/payroll/employee-payroll}" class="hover:text-primary transition-colors">Employee Payroll</a>
+            <span class="mx-2">/</span>
+            <span class="font-medium text-slate-900">Past Payroll Records</span>
+        </div>
+
+        <a th:href="@{/payroll/employee-payroll}" class="back-link-btn">
+            <i class="bi bi-arrow-left" style="font-size: 13px; color: #6b788b;"></i>
+            Current Payroll
+        </a>
+    </div>
+
+    <div class="period-label">Past Payroll Records</div>
+
+    <!-- Load failure -->
+    <div th:if="${pastPeriods == null}" class="model-fallback">
+        <i class="bi bi-exclamation-triangle-fill"></i>
+        <span>Past payroll data is unavailable. Please refresh the page or contact support.</span>
+    </div>
+
+    <th:block th:if="${pastPeriods != null}">
+
+        <!-- Summary + filter -->
+        <div class="past-summary-card">
+            <div class="past-summary-head">
+                <div>
+                    <h2 class="text-slate-800 font-bold text-xl" style="margin:0 0 2px;">Payroll History</h2>
+                    <p class="text-xs text-slate-500" style="margin:0;">Closed payroll periods. Open a month to view, download or email payslips.</p>
+                </div>
+                <div class="flex items-center gap-3 flex-wrap">
+                    <div class="header-stat">
+                        <div class="stat-val" th:text="${#lists.size(pastPeriods)}">0</div>
+                        <div class="stat-lbl">Periods</div>
+                    </div>
+                    <div class="header-stat">
+                        <div class="stat-val" th:text="${#numbers.formatInteger(totalPayslips, 1, 'COMMA')}">0</div>
+                        <div class="stat-lbl">Payslips</div>
+                    </div>
+                </div>
+            </div>
+            <div class="filter-bar" th:if="${not #lists.isEmpty(pastPeriods)}">
+                <span class="text-xs font-semibold text-slate-500 uppercase tracking-wide mr-1">Year:</span>
+                <select id="pastYearFilter" class="filter-select" aria-label="Filter by year">
+                    <option value="">All years</option>
+                    <option th:each="y : ${pastYears}" th:value="${y}" th:text="${y}">2025</option>
+                </select>
+                <span class="filter-hint"><i class="bi bi-lightning-charge"></i> Months load only when you open them</span>
+            </div>
+        </div>
+
+        <!-- Month cards -->
+        <div id="pastPayrollContainer" th:if="${not #lists.isEmpty(pastPeriods)}">
+            <div th:each="p : ${pastPeriods}" class="past-period-card"
+                 th:attr="data-period-card=${p.key},data-year=${p.year}">
+
+                <!-- Header / toggle -->
+                <div class="period-header" role="button" tabindex="0" aria-expanded="false"
+                     th:attr="data-period-toggle=${p.key},aria-controls=${'period_' + p.key}">
+                    <div class="period-title-wrap">
+                        <div class="period-icon"><i class="bi bi-calendar-month"></i></div>
+                        <div style="min-width:0;">
+                            <div class="period-title" th:text="${p.label}">January 2025</div>
+                            <div class="period-sub">
+                                <span th:text="${p.payslipCount} + ' employee' + (${p.payslipCount} != 1 ? 's' : '')">0 employees</span>
+                                <span class="sep">·</span>
+                                <span>Gross ₦<span th:text="${#numbers.formatDecimal(p.totalGross, 0, 'COMMA', 2, 'POINT')}">0.00</span></span>
+                                <span class="sep">·</span>
+                                <span>Net ₦<span th:text="${#numbers.formatDecimal(p.totalNet, 0, 'COMMA', 2, 'POINT')}">0.00</span></span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="period-right">
+                        <div class="period-email-actions">
+                            <button type="button" class="payroll-email-btn period-email-toggle-btn"
+                                    th:id="'toggleEmailBtn_' + ${p.key}"
+                                    th:attr="data-email-period-key=${p.key}">
+                                <i class="bi bi-envelope-paper"></i> Email Payslips
+                            </button>
+                            <label class="payroll-email-select-all"
+                                   th:id="'selectAllWrapper_' + ${p.key}" style="display:none;">
+                                <input type="checkbox" class="payroll-select-checkbox period-select-all-checkbox"
+                                       th:id="'selectAllCheckbox_' + ${p.key}"
+                                       th:attr="data-email-period-key=${p.key}">
+                                Select all
+                            </label>
+                            <button type="button" class="payroll-email-btn primary period-email-selected-btn"
+                                    th:id="'emailSelectedBtn_' + ${p.key}"
+                                    th:attr="data-email-period-key=${p.key}"
+                                    style="display:none;" disabled>
+                                <i class="bi bi-envelope-paper"></i> Email selected
+                            </button>
+                            <button type="button" class="payroll-email-btn period-email-cancel-btn"
+                                    th:id="'cancelEmailBtn_' + ${p.key}"
+                                    th:attr="data-email-period-key=${p.key}"
+                                    style="display:none;">
+                                Cancel
+                            </button>
+                        </div>
+                        <span class="period-view-chip"><i class="bi bi-chevron-down"></i> View</span>
+                    </div>
+                </div>
+
+                <!-- Body: filled on first open via /payroll/past-payroll/period/{key} -->
+                <div class="period-body" th:id="'period_' + ${p.key}" data-loaded="false" style="display:none;"></div>
+            </div>
+
+            <div id="noYearMatch" class="past-period-card" style="display:none;">
+                <div class="empty-state">
+                    <i class="bi bi-calendar-x"></i>
+                    <p>No payroll periods for the selected year.</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Empty state -->
+        <div th:if="${#lists.isEmpty(pastPeriods)}" class="past-period-card">
+            <div class="empty-state">
+                <i class="bi bi-inbox"></i>
+                <p>No past payroll records found.</p>
+            </div>
+        </div>
+    </th:block>
+
+    <!-- Loaded payslip modals are moved here so they sit outside the collapsible cards -->
+    <div id="pastPayslipModalHost"></div>
+
+    <!-- Email payslips confirmation modal -->
+    <div id="emailConfirmModal" class="modal">
+        <div class="modal-overlay" onclick="closeEmailConfirmModal()"></div>
+        <div class="modal-container" role="dialog" aria-modal="true" aria-labelledby="emailConfirmTitle">
+            <div class="modal-header">
+                <h3 id="emailConfirmTitle">Confirm Email Payslips</h3>
+                <button type="button" class="modal-close" onclick="closeEmailConfirmModal()" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p id="emailConfirmMessage">Send payslip emails to the selected employees?</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="modal-btn cancel" onclick="closeEmailConfirmModal()">Cancel</button>
+                <button type="button" class="modal-btn confirm" id="emailConfirmSendBtn"
+                        onclick="confirmSendSelectedPayslips()">Yes, Send Emails</button>
+            </div>
+        </div>
+    </div>
+
+    <script th:inline="javascript">
+        const PERIOD_URL = /*[[@{/payroll/past-payroll/period/}]]*/ '/payroll/past-payroll/period/';
+        const PAST_EMAIL_URL = /*[[@{/api/payroll/past-payslips/email}]]*/ '/api/payroll/past-payslips/email';
+    </script>
+    <script>
+        /* ================================================================
+           LAZY LOADING — one month at a time
+           ================================================================ */
+        const periodLoadPromises = {};
+
+        function periodBody(key)  { return document.getElementById('period_' + key); }
+        function periodCard(key)  { return document.querySelector('[data-period-card="' + key + '"]'); }
+
+        function loadPeriod(key) {
+          const body = periodBody(key);
+          if (!body) return Promise.reject(new Error('Unknown period'));
+          if (body.dataset.loaded === 'true') return Promise.resolve(body);
+          if (periodLoadPromises[key]) return periodLoadPromises[key];
+
+          body.innerHTML = '<div class="period-loading"><span class="spinner"></span> Loading payslips…</div>';
+
+          periodLoadPromises[key] = fetch(PERIOD_URL + encodeURIComponent(key), {
+              credentials: 'same-origin',
+              headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'text/html' }
+            })
+            .then(function (res) {
+              if (!res.ok) throw new Error('Server responded ' + res.status);
+              return res.text();
+            })
+            .then(function (html) {
+              // A login page (expired session) would come back as 200 but without our marker
+              if (html.indexOf('data-period-fragment') === -1) {
+                throw new Error('Your session may have expired. Please refresh the page.');
+              }
+              body.innerHTML = html;
+
+              // Move this month's modals to the page-level host
+              const host = document.getElementById('pastPayslipModalHost');
+              body.querySelectorAll('.payslip-modal-overlay').forEach(function (m) { host.appendChild(m); });
+              const leftover = body.querySelector('.period-modals');
+              if (leftover) leftover.remove();
+
+              body.dataset.loaded = 'true';
+              updatePeriodEmailButton(key);
+              return body;
+            })
+            .catch(function (err) {
+              delete periodLoadPromises[key];
+              body.innerHTML = '<div class="period-error"><i class="bi bi-exclamation-triangle"></i> '
+                + escapeHtml(err.message || 'Could not load this month.')
+                + ' <button type="button" class="payroll-email-btn period-retry-btn" data-retry-period-key="'
+                + escapeHtml(key) + '"><i class="bi bi-arrow-clockwise"></i> Retry</button></div>';
+              throw err;
+            });
+
+          return periodLoadPromises[key];
+        }
+
+        function setPeriodOpen(key, open) {
+          const body = periodBody(key);
+          const card = periodCard(key);
+          if (!body || !card) return;
+          body.style.display = open ? '' : 'none';
+          card.classList.toggle('is-open', open);
+          const header = card.querySelector('.period-header');
+          if (header) header.setAttribute('aria-expanded', open ? 'true' : 'false');
+          if (open) loadPeriod(key).catch(function () {});
+        }
+
+        function togglePeriod(key) {
+          const body = periodBody(key);
+          if (!body) return;
+          setPeriodOpen(key, body.style.display === 'none');
+        }
+
+        /* ================================================================
+           PAYSLIP MODALS — open / close / download PDF
+           ================================================================ */
+        function openPayslipModal(modalId) {
+          const modal = document.getElementById(modalId);
+          if (modal) { modal.classList.add('active'); document.body.style.overflow = 'hidden'; }
+        }
+        function closePayslipModal(modal) {
+          modal.classList.remove('active');
+          if (!document.querySelector('.payslip-modal-overlay.active')) document.body.style.overflow = '';
+        }
+
+        async function downloadPayslipModalPdf(modalId, triggerBtn) {
+          const modal = document.getElementById(modalId);
+          if (!modal) return;
+          const container = modal.querySelector('.payslip-modal-container');
+          if (!container) return;
+
+          const headingEl = container.querySelector('h3');
+          const empNameEl = container.querySelector('[data-ps-employee-name]');
+          const headingText = headingEl ? headingEl.textContent.trim().replace(/\s+/g, ' ') : 'Payslip';
+          const empName = empNameEl ? ' ' + empNameEl.textContent.trim() : '';
+          const fileName = (headingText + empName).replace(/[^a-zA-Z0-9 ]/g, '').trim().replace(/\s+/g, '_') + '.pdf';
+
+          const wasActive = modal.classList.contains('active');
+          if (!wasActive) modal.classList.add('active');
+
+          const originalOverflow = container.style.overflow;
+          const originalMaxHeight = container.style.maxHeight;
+          container.style.overflow = 'visible';
+          container.style.maxHeight = 'none';
+
+          const actionRows = container.querySelectorAll('.ps-modal-actions');
+          const closeBtns  = container.querySelectorAll('.ps-close-modal');
+          actionRows.forEach(function (el) { el.style.visibility = 'hidden'; });
+          closeBtns.forEach(function (el) { el.style.visibility = 'hidden'; });
+
+          let originalBtnHtml = null;
+          if (triggerBtn) {
+            originalBtnHtml = triggerBtn.innerHTML;
+            triggerBtn.disabled = true;
+            triggerBtn.innerHTML = '<i class="bi bi-hourglass-split"></i>';
+          }
+
+          try {
+            // Let the modal finish its open transition before capturing
+            await new Promise(function (r) { setTimeout(r, wasActive ? 0 : 220); });
+
+            const { jsPDF } = window.jspdf;
+            const RENDER_SCALE = 2;
+            const canvas = await html2canvas(container, {
+              scale: RENDER_SCALE, useCORS: true, backgroundColor: '#ffffff', logging: false
+            });
+
+            const imgWidth  = canvas.width;
+            const imgHeight = canvas.height;
+            const pageWidth = 210;
+            const pageHeight= 297;
+            const ratio     = pageWidth / (imgWidth / RENDER_SCALE);
+
+            const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+            let yPosition = 0;
+            const pageHeightPx = pageHeight / ratio;
+
+            while (yPosition < imgHeight / RENDER_SCALE) {
+              if (yPosition > 0) pdf.addPage();
+              const sliceCanvas = document.createElement('canvas');
+              sliceCanvas.width  = imgWidth;
+              sliceCanvas.height = Math.min(pageHeightPx * RENDER_SCALE, imgHeight - yPosition * RENDER_SCALE);
+              const ctx = sliceCanvas.getContext('2d');
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+              ctx.drawImage(canvas, 0, yPosition * RENDER_SCALE, imgWidth, sliceCanvas.height, 0, 0, imgWidth, sliceCanvas.height);
+              const sliceData = sliceCanvas.toDataURL('image/jpeg', 0.95);
+              const sliceHeightMm = (sliceCanvas.height / RENDER_SCALE) * ratio;
+              pdf.addImage(sliceData, 'JPEG', 0, 0, pageWidth, sliceHeightMm, undefined, 'MEDIUM');
+              yPosition += pageHeightPx;
+            }
+            pdf.save(fileName);
+          } catch (err) {
+            console.error('Payslip PDF generation failed:', err);
+            alert('Sorry, PDF download failed. Please try again.');
+          } finally {
+            container.style.overflow = originalOverflow;
+            container.style.maxHeight = originalMaxHeight;
+            actionRows.forEach(function (el) { el.style.visibility = ''; });
+            closeBtns.forEach(function (el) { el.style.visibility = ''; });
+            if (!wasActive) modal.classList.remove('active');
+            if (triggerBtn) { triggerBtn.disabled = false; triggerBtn.innerHTML = originalBtnHtml; }
+          }
+        }
+
+        /* ================================================================
+           EMAIL PAYSLIPS — scoped per month
+           ================================================================ */
+        function periodCheckboxes(key) {
+          const body = periodBody(key);
+          return body ? Array.from(body.querySelectorAll('.past-payslip-select')) : [];
+        }
+        function visiblePeriodCheckboxes(key) {
+          return periodCheckboxes(key).filter(function (cb) {
+            const row = cb.closest('tr');
+            return !row || row.style.display !== 'none';
+          });
+        }
+
+        async function togglePeriodEmailSelectMode(key) {
+          const body = periodBody(key);
+          if (!body) return;
+          const entering = !body.classList.contains('period-select-mode');
+
+          if (entering) {
+            setPeriodOpen(key, true);
+            try { await loadPeriod(key); } catch (e) { return; }
+            if (periodCheckboxes(key).length === 0) return; // nothing to email
+          }
+
+          const active = body.classList.toggle('period-select-mode', entering);
+          const show = function (id, on) {
+            const el = document.getElementById(id + key);
+            if (el) el.style.display = on ? 'inline-flex' : 'none';
+          };
+          show('selectAllWrapper_', active);
+          show('emailSelectedBtn_', active);
+          show('cancelEmailBtn_', active);
+          show('toggleEmailBtn_', !active);
+
+          if (!active) {
+            periodCheckboxes(key).forEach(function (cb) { cb.checked = false; });
+            const results = document.getElementById('emailResults_' + key);
+            if (results) { results.classList.remove('show'); results.innerHTML = ''; }
+          }
+          updatePeriodEmailButton(key);
+        }
+
+        function togglePeriodPayslipSelection(key, master) {
+          // "Select all" applies to the rows currently shown (respects the search box)
+          visiblePeriodCheckboxes(key).forEach(function (cb) {
+            if (!cb.disabled) cb.checked = master.checked;
+          });
+          updatePeriodEmailButton(key);
+        }
+
+        function updatePeriodEmailButton(key) {
+          const visible = visiblePeriodCheckboxes(key);
+          const selected = periodCheckboxes(key).filter(function (cb) { return cb.checked; });
+          const visibleSelected = visible.filter(function (cb) { return cb.checked; });
+          const btn = document.getElementById('emailSelectedBtn_' + key);
+          const master = document.getElementById('selectAllCheckbox_' + key);
+          const allVisibleSelected = visible.length > 0 && visibleSelected.length === visible.length;
+          const allSelected = periodCheckboxes(key).length > 0 && selected.length === periodCheckboxes(key).length;
+
+          if (btn) {
+            btn.disabled = selected.length === 0;
+            btn.innerHTML = selected.length === 0
+              ? '<i class="bi bi-envelope-paper"></i> Email selected'
+              : (allSelected
+                  ? '<i class="bi bi-envelope-paper"></i> Email all (' + selected.length + ')'
+                  : '<i class="bi bi-envelope-paper"></i> Email selected (' + selected.length + ')');
+          }
+          if (master) {
+            master.checked = allVisibleSelected;
+            master.indeterminate = visibleSelected.length > 0 && !allVisibleSelected;
+          }
+        }
+
+        function selectedPeriodPayslipIds(key) {
+          return periodCheckboxes(key)
+            .filter(function (cb) { return cb.checked; })
+            .map(function (cb) { return Number(cb.value); })
+            .filter(function (id) { return Number.isFinite(id); });
+        }
+
+        function openPeriodEmailConfirmModal(key) {
+          const ids = selectedPeriodPayslipIds(key);
+          if (!ids.length) { alert('Select at least one payslip.'); return; }
+          const card = periodCard(key);
+          const label = card ? (card.querySelector('.period-title')?.textContent || '').trim() : '';
+          const total = periodCheckboxes(key).length;
+          const msg = document.getElementById('emailConfirmMessage');
+          if (msg) {
+            msg.textContent = (ids.length === total
+                ? 'Send ' + label + ' payslips to all ' + ids.length + ' employee(s)?'
+                : 'Send ' + label + ' payslips to ' + ids.length + ' selected employee(s)?')
+              + ' Each employee receives their payslip at their email address on file.';
+          }
+          const modal = document.getElementById('emailConfirmModal');
+          if (modal) { modal.dataset.periodKey = key; modal.classList.add('show'); }
+          const sendBtn = document.getElementById('emailConfirmSendBtn');
+          if (sendBtn) sendBtn.focus();
+        }
+
+        function closeEmailConfirmModal() {
+          const modal = document.getElementById('emailConfirmModal');
+          if (modal) modal.classList.remove('show');
+        }
+
+        function confirmSendSelectedPayslips() {
+          const modal = document.getElementById('emailConfirmModal');
+          const key = modal ? modal.dataset.periodKey : null;
+          closeEmailConfirmModal();
+          if (key) sendSelectedPeriodPayslips(key);
+        }
+
+        async function sendSelectedPeriodPayslips(key) {
+          const paySlipIds = selectedPeriodPayslipIds(key);
+          if (!paySlipIds.length) { alert('Select at least one payslip.'); return; }
+
+          const selectedBtn = document.getElementById('emailSelectedBtn_' + key);
+          const cancelBtn   = document.getElementById('cancelEmailBtn_' + key);
+          const results     = document.getElementById('emailResults_' + key);
+
+          if (selectedBtn) {
+            selectedBtn.disabled = true;
+            selectedBtn.innerHTML = '<i class="bi bi-hourglass-split"></i> Sending...';
+          }
+          if (cancelBtn) cancelBtn.disabled = true;
+          if (results) {
+            results.classList.add('show');
+            results.innerHTML = '<div class="payroll-email-summary">Sending ' + paySlipIds.length + ' payslip email(s)...</div>';
+          }
+
+          try {
+            const response = await fetch(PAST_EMAIL_URL, {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ paySlipIds: paySlipIds })
+            });
+            const data = await response.json().catch(function () { return null; });
+            if (!response.ok || !data) {
+              throw new Error((data && data.results && data.results[0] && data.results[0].message) || 'Payslip email request failed.');
+            }
+            renderPeriodEmailResults(key, data);
+          } catch (err) {
+            if (results) {
+              results.classList.add('show');
+              results.innerHTML = '<div class="payroll-email-summary" style="color:#991b1b;">' + escapeHtml(err.message || 'Payslip email request failed.') + '</div>';
+            }
+          } finally {
+            if (cancelBtn) cancelBtn.disabled = false;
+            updatePeriodEmailButton(key);
+          }
+        }
+
+        function renderPeriodEmailResults(key, data) {
+          const results = document.getElementById('emailResults_' + key);
+          if (!results) return;
+          const rows = Array.isArray(data.results) ? data.results : [];
+          const summary = 'Sent ' + (data.sent || 0) + ', skipped ' + (data.skipped || 0) + ', failed ' + (data.failed || 0) + ' of ' + (data.requested || rows.length) + '.';
+          const list = rows.map(function (row) {
+            const status = (row.status || '').toLowerCase();
+            const name = row.employeeName || ('Employee #' + (row.employeeId || ''));
+            const email = row.email ? ' - ' + row.email : '';
+            return '<div class="payroll-email-result-row">'
+              + '<div class="payroll-email-result-status ' + escapeHtml(status) + '">' + escapeHtml(row.status || '') + '</div>'
+              + '<div><strong>' + escapeHtml(name) + '</strong>' + escapeHtml(email)
+              + '<div>' + escapeHtml(row.message || '') + '</div></div>'
+              + '</div>';
+          }).join('');
+          results.classList.add('show');
+          results.innerHTML = '<div class="payroll-email-summary">' + escapeHtml(summary) + '</div>'
+            + '<div class="payroll-email-result-list">' + list + '</div>';
+        }
+
+        /* ================================================================
+           SEARCH (inside a month) + YEAR FILTER
+           ================================================================ */
+        function searchPeriod(key, query) {
+          const body = periodBody(key);
+          if (!body) return;
+          const q = (query || '').toLowerCase().trim();
+          const rows = body.querySelectorAll('tr.past-payslip-row');
+          let shown = 0;
+          rows.forEach(function (row) {
+            const match = !q || (row.getAttribute('data-search') || '').indexOf(q) !== -1;
+            row.style.display = match ? '' : 'none';
+            if (match) shown++;
+          });
+          const count = document.getElementById('searchCount_' + key);
+          if (count) {
+            count.textContent = q
+              ? shown + ' of ' + rows.length + ' payslip' + (rows.length !== 1 ? 's' : '')
+              : rows.length + ' payslip' + (rows.length !== 1 ? 's' : '');
+          }
+          const noMatch = body.querySelector('.period-no-match');
+          if (noMatch) noMatch.style.display = shown === 0 && rows.length > 0 ? '' : 'none';
+          updatePeriodEmailButton(key);
+        }
+
+        function applyYearFilter(year) {
+          let shown = 0;
+          document.querySelectorAll('[data-period-card]').forEach(function (card) {
+            const match = !year || card.getAttribute('data-year') === year;
+            card.style.display = match ? '' : 'none';
+            if (match) shown++;
+          });
+          const none = document.getElementById('noYearMatch');
+          if (none) none.style.display = shown === 0 ? '' : 'none';
+        }
+
+        /* ================================================================
+           EVENT WIRING (delegated — works for content loaded later)
+           ================================================================ */
+        document.addEventListener('click', function (e) {
+          const t = e.target;
+
+          // Email controls in a month header — never toggle the card
+          const toggleBtn = t.closest('.period-email-toggle-btn, .period-email-cancel-btn');
+          if (toggleBtn) { e.stopPropagation(); togglePeriodEmailSelectMode(toggleBtn.getAttribute('data-email-period-key')); return; }
+          const sendBtn = t.closest('.period-email-selected-btn');
+          if (sendBtn) { openPeriodEmailConfirmModal(sendBtn.getAttribute('data-email-period-key')); return; }
+          if (t.closest('.period-email-actions')) return;
+
+          // Month header expand / collapse
+          const header = t.closest('[data-period-toggle]');
+          if (header) { togglePeriod(header.getAttribute('data-period-toggle')); return; }
+
+          // Retry a failed month load
+          const retry = t.closest('.period-retry-btn');
+          if (retry) { loadPeriod(retry.getAttribute('data-retry-period-key')).catch(function () {}); return; }
+
+          // Payslip view / download
+          const viewBtn = t.closest('.open-payslip-modal');
+          if (viewBtn) { e.preventDefault(); openPayslipModal(viewBtn.getAttribute('data-modal-id')); return; }
+          const rowDl = t.closest('.download-payslip-modal');
+          if (rowDl) { e.preventDefault(); downloadPayslipModalPdf(rowDl.getAttribute('data-modal-id'), rowDl); return; }
+          const modalDl = t.closest('.download-payslip-modal-btn');
+          if (modalDl) { e.preventDefault(); downloadPayslipModalPdf(modalDl.getAttribute('data-modal-id'), null); return; }
+
+          // Close payslip modal (X / Close button / backdrop)
+          const closeBtn = t.closest('.ps-close-modal');
+          if (closeBtn) { const m = closeBtn.closest('.payslip-modal-overlay'); if (m) closePayslipModal(m); return; }
+          if (t.classList && t.classList.contains('payslip-modal-overlay')) { closePayslipModal(t); }
+        });
+
+        document.addEventListener('change', function (e) {
+          const t = e.target;
+          if (t.classList.contains('period-select-all-checkbox')) {
+            togglePeriodPayslipSelection(t.getAttribute('data-email-period-key'), t);
+          } else if (t.classList.contains('past-payslip-select')) {
+            const body = t.closest('.period-body');
+            if (body) updatePeriodEmailButton(body.id.slice('period_'.length));
+          } else if (t.id === 'pastYearFilter') {
+            applyYearFilter(t.value);
+          }
+        });
+
+        let searchTimer = null;
+        document.addEventListener('input', function (e) {
+          const t = e.target;
+          if (!t.classList.contains('period-search-input')) return;
+          clearTimeout(searchTimer);
+          searchTimer = setTimeout(function () {
+            searchPeriod(t.getAttribute('data-search-period-key'), t.value);
+          }, 120);
+        });
+
+        document.addEventListener('keydown', function (e) {
+          // Keyboard toggle for month headers
+          if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('[data-period-toggle]')) {
+            e.preventDefault();
+            togglePeriod(e.target.getAttribute('data-period-toggle'));
+            return;
+          }
+          if (e.key === 'Escape') {
+            closeEmailConfirmModal();
+            document.querySelectorAll('.payslip-modal-overlay.active').forEach(closePayslipModal);
+          }
+        });
+
+        function escapeHtml(value) {
+          return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+        }
+    </script>
+</main>
+</body>
+</html>
