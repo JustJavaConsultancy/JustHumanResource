@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<!--
+    Fragment for ONE closed payroll month.
+    Returned by GET /payroll/past-payroll/period/{yyyy-MM}
+    and injected into past-payroll.html when a month card is opened.
+
+    Model: periodKey (String "2025-01"), periodLabel (String), periodSlips (List<PaySlipDTO>)
+-->
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<body>
+
+<div th:fragment="periodContent" th:attr="data-period-fragment=${periodKey}">
+
+    <!-- Toolbar: search inside this month -->
+    <div class="period-toolbar" th:if="${not #lists.isEmpty(periodSlips)}">
+        <div class="period-search">
+            <i class="bi bi-search"></i>
+            <input type="text" class="period-search-input"
+                   th:attr="data-search-period-key=${periodKey}"
+                   placeholder="Search employee name or ID…" autocomplete="off">
+        </div>
+        <span class="period-search-count" th:id="'searchCount_' + ${periodKey}"
+              th:text="${#lists.size(periodSlips)} + ' payslip' + (${#lists.size(periodSlips)} != 1 ? 's' : '')">0 payslips</span>
+    </div>
+
+    <div th:id="'emailResults_' + ${periodKey}" class="payroll-email-results period-email-results"></div>
+
+    <div class="payroll-table-wrap custom-scrollbar" th:if="${not #lists.isEmpty(periodSlips)}">
+        <table class="payroll-table">
+            <thead>
+            <tr>
+                <th class="past-check-cell">
+                    <span class="sr-only">Select</span>
+                </th>
+                <th class="emp-name-th">Employee</th>
+                <th>Pay Day</th>
+                <th>Basic Salary</th>
+                <th>Gross Pay</th>
+                <th>Total Deductions</th>
+                <th>Net Pay</th>
+                <th>Bank</th>
+                <th>Actions</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="paySlip : ${periodSlips}" class="past-payslip-row"
+                th:attr="data-search=${#strings.toLowerCase((paySlip.employeeName != null ? paySlip.employeeName : '') + ' ' + paySlip.employeeId)}">
+                <td class="past-check-cell">
+                    <input type="checkbox" class="payroll-select-checkbox past-payslip-select"
+                           th:value="${paySlip.id}"
+                           th:attr="data-employee-name=${paySlip.employeeName}">
+                </td>
+                <td class="emp-name-cell">
+                    <div class="flex items-center gap-3">
+                        <div class="emp-avatar"
+                             th:text="${paySlip.employeeName != null and #strings.length(paySlip.employeeName) >= 2
+                                       ? #strings.toUpperCase(#strings.substring(paySlip.employeeName, 0, 2)) : 'NA'}">AA</div>
+                        <div>
+                            <div th:text="${paySlip.employeeName}" class="font-semibold text-slate-800 text-sm">—</div>
+                            <div th:text="'ID · ' + ${paySlip.employeeId}" class="text-xs text-slate-400">—</div>
+                        </div>
+                    </div>
+                </td>
+                <td th:text="${paySlip.payDate}" class="mono">—</td>
+                <td th:text="${paySlip.basicSalary != null ? #numbers.formatDecimal(paySlip.basicSalary, 0, 'COMMA', 2, 'POINT') : '—'}" class="mono amount-positive">—</td>
+                <td th:text="${paySlip.grossPay != null ? #numbers.formatDecimal(paySlip.grossPay, 0, 'COMMA', 2, 'POINT') : '—'}" class="mono amount-positive">—</td>
+                <td th:text="${paySlip.totalDeductions != null ? #numbers.formatDecimal(paySlip.totalDeductions, 0, 'COMMA', 2, 'POINT') : '—'}" class="mono amount-deduct">—</td>
+                <td th:text="${paySlip.netPay != null ? #numbers.formatDecimal(paySlip.netPay, 0, 'COMMA', 2, 'POINT') : '—'}" class="mono amount-positive">—</td>
+                <td>
+                    <div th:text="${paySlip.bankName}" class="text-sm text-slate-700">—</div>
+                    <div th:text="${paySlip.bankAccountNumber}" class="text-xs text-slate-400 mono">—</div>
+                </td>
+                <td>
+                    <div style="display:flex;align-items:center;gap:4px;">
+                        <button type="button" class="payslip-icon-btn open-payslip-modal" title="View payslip"
+                                th:attr="data-modal-id=${'psModal_slip_' + paySlip.id}">
+                            <i class="bi bi-eye"></i>
+                        </button>
+                        <button type="button" class="payslip-icon-btn download-payslip-modal" title="Download payslip PDF"
+                                th:attr="data-modal-id=${'psModal_slip_' + paySlip.id}">
+                            <i class="bi bi-download"></i>
+                        </button>
+                    </div>
+                </td>
+            </tr>
+            </tbody>
+        </table>
+        <div class="empty-state period-no-match" style="display:none;">
+            <i class="bi bi-search"></i>
+            <p>No employee in this month matches your search.</p>
+        </div>
+    </div>
+
+    <div th:if="${#lists.isEmpty(periodSlips)}" class="empty-state">
+        <i class="bi bi-inbox"></i>
+        <p>No payslips found for this month.</p>
+    </div>
+
+    <!-- ================================================================
+         PAYSLIP MODALS for this month.
+         past-payroll.html moves these into #pastPayslipModalHost after loading.
+         ================================================================ -->
+    <div class="period-modals">
+        <th:block th:each="paySlip : ${periodSlips}">
+            <div th:id="'psModal_slip_' + ${paySlip.id}" class="payslip-modal-overlay" role="dialog" aria-modal="true">
+                <div class="payslip-modal-container p-6">
+
+                    <!-- Header -->
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;">
+                        <h3 style="font-size:1.1rem;font-weight:700;color:#1f2a3e;margin:0;">
+                            Payslip ·
+                            <span th:text="${#temporals.format(paySlip.payDate, 'MMMM yyyy')}">Month Year</span>
+                        </h3>
+                        <button type="button" class="ps-close-modal" aria-label="Close" style="background:none;border:none;font-size:1.4rem;cursor:pointer;color:#95a3b3;line-height:1;">&times;</button>
+                    </div>
+
+                    <!-- Payroll Period -->
+                    <div style="border-bottom:1px solid #e6e9ef;padding-bottom:1rem;margin-bottom:1rem;">
+                        <p style="font-size:0.78rem;color:#6b788b;margin:0;">
+                            Payroll Period:
+                            <span th:text="${#temporals.format(paySlip.payDate, '01 MMM yyyy')}">01 Jan 2026</span>
+                            –
+                            <span th:text="${#temporals.format(paySlip.payDate, 'dd MMM yyyy')}">31 Jan 2026</span>
+                        </p>
+                    </div>
+
+                    <!-- Employee Info -->
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-bottom:1rem;font-size:0.875rem;">
+                        <div>
+                            <p style="font-size:0.72rem;color:#6b788b;margin:0 0 2px;">Employee Name</p>
+                            <p style="font-weight:500;margin:0;" data-ps-employee-name th:text="${paySlip.employeeName}">—</p>
+                        </div>
+                        <div>
+                            <p style="font-size:0.72rem;color:#6b788b;margin:0 0 2px;">Employee ID</p>
+                            <p style="margin:0;" th:text="${paySlip.employeeId}">—</p>
+                        </div>
+                        <div>
+                            <p style="font-size:0.72rem;color:#6b788b;margin:0 0 2px;">Pay Date</p>
+                            <p style="margin:0;" th:text="${#temporals.format(paySlip.payDate, 'dd MMMM yyyy')}">—</p>
+                        </div>
+                        <div>
+                            <p style="font-size:0.72rem;color:#6b788b;margin:0 0 2px;">Pension Scheme</p>
+                            <p style="margin:0;" th:text="${paySlip.appliedPensionSchemeName}">—</p>
+                        </div>
+                    </div>
+
+                    <!-- Salary KPI Section -->
+                    <div th:if="${paySlip.salaryImpactKpis != null and not #lists.isEmpty(paySlip.salaryImpactKpis)}"
+                         style="margin-bottom:1rem;padding:0.6rem 0.75rem;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;">
+                        <h5 style="font-size:0.72rem;font-weight:600;color:#1e40af;text-transform:uppercase;letter-spacing:0.05em;margin:0 0 0.5rem;">Salary KPI</h5>
+                        <div th:each="kpi : ${paySlip.salaryImpactKpis}" class="ps-pay-item" style="font-size:0.875rem;">
+                            <span th:text="${kpi.kpiName}">Monthly Target</span>
+                            <span style="font-weight:600;">
+                                <span th:text="${#numbers.formatDecimal(kpi.score, 0, 'COMMA', 2, 'POINT')}">60.00</span>%
+                            </span>
+                        </div>
+                        <div th:if="${paySlip.salaryKpiScore != null and #lists.size(paySlip.salaryImpactKpis) > 1}"
+                             style="display:flex;justify-content:space-between;font-size:0.82rem;font-weight:600;margin-top:0.4rem;padding-top:0.4rem;border-top:1px solid #bfdbfe;color:#1d4ed8;">
+                            <span>Applied salary KPI score</span>
+                            <span><span th:text="${#numbers.formatDecimal(paySlip.salaryKpiScore, 0, 'COMMA', 2, 'POINT')}">70.00</span>%</span>
+                        </div>
+                        <p style="font-size:0.76rem;color:#1d4ed8;margin:0.5rem 0 0;">
+                            This payslip was calculated using the salary-impact KPI score.
+                        </p>
+                    </div>
+
+                    <!-- Pension Contributions Section -->
+                    <div style="margin-bottom:1rem;padding:0.6rem 0.75rem;background:#f8fafc;border:1px solid #e6e9ef;border-radius:8px;">
+                        <h5 style="font-size:0.72rem;font-weight:600;color:#5f6c80;text-transform:uppercase;letter-spacing:0.05em;margin:0 0 0.5rem;">Pension Contributions</h5>
+                        <div class="ps-pay-item" style="font-size:0.875rem;">
+                            <span>Employee Pension</span>
+                            <span style="font-weight:500;">₦<span th:text="${#numbers.formatDecimal(paySlip.pensionAmount, 0, 'COMMA', 2, 'POINT')}">0.00</span></span>
+                        </div>
+                        <div class="ps-pay-item" style="font-size:0.875rem;">
+                            <span>Employer Pension</span>
+                            <span style="font-weight:500;">₦<span th:text="${#numbers.formatDecimal(paySlip.employerPensionAmount, 0, 'COMMA', 2, 'POINT')}">0.00</span></span>
+                        </div>
+                    </div>
+
+                    <!-- Allowances Section -->
+                    <div style="margin-bottom:1rem;">
+                        <h5 style="font-size:0.72rem;font-weight:600;color:#5f6c80;text-transform:uppercase;letter-spacing:0.05em;margin:0 0 0.5rem;">Allowances</h5>
+                        <div th:each="allowance : ${paySlip.allowances}"
+                             th:unless="${allowance.description == 'Residual Adjustment' or allowance.code == 'RESIDUAL'}"
+                             class="ps-pay-item" style="font-size:0.875rem;">
+                            <span style="display:flex;align-items:center;flex-wrap:wrap;gap:2px;">
+                                <span th:text="${allowance.description}">Allowance</span>
+                                <span th:if="${allowance.taxable}" class="ps-tax-badge">
+                                    <i class="bi bi-lightning-fill" style="font-size:0.6rem;margin-right:2px;"></i> taxable
+                                </span>
+                                <span th:if="${allowance.outOfPayroll}" class="ps-oop-badge">
+                                    <i class="bi bi-x-circle-fill" style="font-size:0.8rem;"></i> Out of Payroll
+                                </span>
+                            </span>
+                            <span style="font-weight:500;">
+                                ₦<span th:text="${#numbers.formatDecimal(allowance.amount, 0, 'COMMA', 2, 'POINT')}">0.00</span>
+                            </span>
+                        </div>
+                        <div th:if="${paySlip.allowances == null or #lists.isEmpty(paySlip.allowances)}"
+                             style="font-size:0.875rem;color:#95a3b3;font-style:italic;">No allowances.</div>
+                    </div>
+
+                    <!-- Deductions Section -->
+                    <div style="margin-bottom:1rem;">
+                        <h5 style="font-size:0.72rem;font-weight:600;color:#5f6c80;text-transform:uppercase;letter-spacing:0.05em;margin:0 0 0.5rem;">Deductions</h5>
+                        <div th:each="deduction : ${paySlip.deductions}" class="ps-pay-item" style="font-size:0.875rem;">
+                            <span style="display:flex;align-items:center;">
+                                <span th:text="${deduction.description}">Deduction</span>
+                                <span th:if="${deduction.code == 'PAYE' or deduction.code == 'PENSION'}" class="ps-statutory-badge">
+                                    <i class="bi bi-shield-fill" style="font-size:0.6rem;margin-right:2px;"></i> statutory
+                                </span>
+                            </span>
+                            <span style="font-weight:500;">
+                                -₦<span th:text="${#numbers.formatDecimal(deduction.amount, 0, 'COMMA', 2, 'POINT')}">0.00</span>
+                            </span>
+                        </div>
+                        <div th:if="${paySlip.deductions == null or #lists.isEmpty(paySlip.deductions)}"
+                             style="font-size:0.875rem;color:#95a3b3;font-style:italic;">No deductions.</div>
+                    </div>
+
+                    <!-- Totals -->
+                    <div style="border-top:1px solid #e6e9ef;padding-top:0.75rem;margin-top:0.5rem;">
+                        <div style="display:flex;justify-content:space-between;font-size:0.875rem;margin-bottom:4px;">
+                            <span style="font-weight:600;">Gross Pay</span>
+                            <span>₦<span th:text="${#numbers.formatDecimal(paySlip.grossPay, 0, 'COMMA', 2, 'POINT')}">0.00</span></span>
+                        </div>
+                        <div style="display:flex;justify-content:space-between;font-size:0.875rem;margin-bottom:4px;">
+                            <span style="font-weight:600;">Total Deductions</span>
+                            <span>-₦<span th:text="${#numbers.formatDecimal(paySlip.totalDeductions, 0, 'COMMA', 2, 'POINT')}">0.00</span></span>
+                        </div>
+                        <div style="display:flex;justify-content:space-between;font-size:1rem;font-weight:700;margin-top:0.5rem;padding-top:0.5rem;border-top:1px solid #e6e9ef;">
+                            <span>Net Pay</span>
+                            <span style="color:#1d4ed8;">₦<span th:text="${#numbers.formatDecimal(paySlip.netPay, 0, 'COMMA', 2, 'POINT')}">0.00</span></span>
+                        </div>
+                    </div>
+
+                    <!-- Payment Details -->
+                    <div style="margin-top:0.75rem;padding-top:0.75rem;border-top:1px solid #f3f4f6;font-size:0.78rem;color:#6b788b;">
+                        <span style="font-weight:600;">Bank:</span>
+                        <span th:if="${paySlip.bankName != null}" th:text="${paySlip.bankName + (paySlip.bankAccountNumber != null ? ' · ' + paySlip.bankAccountNumber : '')}">—</span>
+                        <span th:unless="${paySlip.bankName != null}">No bank details on file</span>
+                    </div>
+
+                    <!-- Action Buttons -->
+                    <div style="display:flex;justify-content:flex-end;gap:0.75rem;margin-top:1.5rem;" class="ps-modal-actions">
+                        <button type="button" class="ps-close-modal" style="padding:8px 16px;border:1px solid #d6dce5;border-radius:6px;font-size:0.875rem;font-weight:500;cursor:pointer;background:#fff;">
+                            <i class="bi bi-x-lg" style="margin-right:4px;"></i> Close
+                        </button>
+                        <button type="button" class="download-payslip-modal-btn" style="padding:8px 16px;background:#1d4ed8;color:white;border:none;border-radius:6px;font-size:0.875rem;font-weight:500;cursor:pointer;"
+                                th:attr="data-modal-id=${'psModal_slip_' + paySlip.id}">
+                            <i class="bi bi-download" style="margin-right:4px;"></i> Download PDF
+                        </button>
+                    </div>
+
+                </div>
+            </div>
+        </th:block>
+    </div>
+
+</div>
+
+</body>
+</html>
